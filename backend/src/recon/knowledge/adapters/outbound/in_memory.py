@@ -16,6 +16,9 @@ class InMemoryDocumentRepository:
         versions = [d for d in self.documents if d.key == key]
         return max(versions, key=lambda d: d.version, default=None)
 
+    def get(self, key: str, version: int) -> Document | None:
+        return next((d for d in self.documents if (d.key, d.version) == (key, version)), None)
+
     def add(self, document: Document, embedding_model: str, embeddings: Sequence[Vector]) -> None:
         if len(embeddings) != len(document.chunks):
             raise ValueError("one embedding per chunk")

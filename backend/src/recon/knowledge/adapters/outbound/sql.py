@@ -13,6 +13,10 @@ _LATEST = text(
     "SELECT id, key, kind, title, version, content, content_sha256, effective_from"
     " FROM knowledge.documents WHERE key = :key ORDER BY version DESC LIMIT 1"
 )
+_VERSION = text(
+    "SELECT id, key, kind, title, version, content, content_sha256, effective_from"
+    " FROM knowledge.documents WHERE key = :key AND version = :version"
+)
 _CHUNKS = text(
     "SELECT ordinal, section, start_offset, end_offset, content FROM knowledge.document_chunks"
     " WHERE document_id = :id ORDER BY ordinal"
@@ -82,8 +86,14 @@ class SqlDocumentRepository:
         self._engine = engine
 
     def latest(self, key: str) -> Document | None:
+        return self._read(_LATEST, {"key": key})
+
+    def get(self, key: str, version: int) -> Document | None:
+        return self._read(_VERSION, {"key": key, "version": version})
+
+    def _read(self, statement: TextClause, params: dict[str, object]) -> Document | None:
         with self._engine.connect() as connection:
-            row = connection.execute(_LATEST, {"key": key}).one_or_none()
+            row = connection.execute(statement, params).one_or_none()
             if row is None:
                 return None
             chunks = connection.execute(_CHUNKS, {"id": row.id})

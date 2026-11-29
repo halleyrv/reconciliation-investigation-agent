@@ -194,3 +194,15 @@ def test_an_infrastructure_failure_while_ingesting_exits_3_and_says_what_stays_s
         "recon-ingest-corpus: ingest failed: model download failed;"
         " documents stored before the failure stay, re-run to finish\n"
     )
+
+
+def test_a_stored_version_reads_back_by_key_and_version(engine: Engine) -> None:
+    repository = SqlDocumentRepository(engine)
+    v1, v2 = _document("refund_limits", REFUNDS), _document("refund_limits", FEES, version=2)
+    _add(repository, v1)
+    _add(repository, v2)
+
+    assert repository.get("refund_limits", 1) == v1
+    assert repository.get("refund_limits", 2) == v2
+    assert repository.get("refund_limits", 3) is None
+    assert repository.get("dispute_handling", 1) is None

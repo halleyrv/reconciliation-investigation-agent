@@ -33,6 +33,10 @@ class DocumentRepository(Protocol):
         """The highest version stored under ``key``."""
         ...
 
+    def get(self, key: str, version: int) -> Document | None:
+        """That version of ``key``, current or superseded."""
+        ...
+
     def add(self, document: Document, embedding_model: str, embeddings: Sequence[Vector]) -> None:
         """Stores a version with one embedding per chunk, in chunk order, all or nothing."""
         ...
