@@ -9,7 +9,7 @@ Seven contexts, each owning one PostgreSQL schema and one Python package. Contex
 | **Ingestion** | `ingestion` | Idempotent import of source files, parsing, canonical source records, lineage, conflicting re-sends | Link records across sources |
 | **Reconciliation** | `recon` | Deterministic matching rules, fee schedules, match groups, discrepancy detection | Explain causes, open cases |
 | **Investigation** | `investigation` | Cases, agent runs, evidence, findings, grounding validation | Calculate money, execute actions |
-| **Knowledge** | `knowledge` | Policy and document corpus, chunking, embeddings, hybrid retrieval | Decide anything |
+| **Knowledge** | `knowledge` | Policy and document corpus, chunking, embeddings, hybrid retrieval, verification of citations against the stored text | Decide anything |
 | **Resolution** | `resolution` | Proposed actions, approvals, execution, adjustment ledger, outbox | Investigate |
 | **Audit** | `audit` | Append-only history of every domain event, with actor | Business decisions |
 | **Evaluation** | none (offline) | Compare system output with simulator ground truth | Run in production paths |
@@ -28,7 +28,7 @@ Simulator ──files (Published Language)──▶ Ingestion
                                         Reconciliation
                                               │ DiscrepancyDetected (event)
                                               ▼
-Knowledge ◀──retrieve() (Open Host)── Investigation ──ProposeAction (command)──▶ Resolution
+Knowledge ◀──retrieve/verify (OHS)─── Investigation ──ProposeAction (command)──▶ Resolution
                                               ▲                                      │
                                               └──── ActionApproved / ActionRejected ─┘
                                                      ActionExecuted (events)
@@ -70,7 +70,7 @@ Small aggregates, referenced by ID. A large collection never lives inside an agg
 | Investigation | `Case` | State machine `open → investigating → awaiting_approval → resolved / escalated`. Optimistic version check on every change |
 | Investigation | `Finding` | Has at least one evidence link. Every amount it states equals a `calculation` evidence value |
 | Investigation | `AgentRun` | Ends exactly once. Records model, prompt version and trace ID |
-| Knowledge | `Document` (with its chunks) | Chunk ordinals contiguous. One embedding model per document version. Versions of a key numbered from 1; unchanged content makes no new version |
+| Knowledge | `Document` (with its chunks) | Chunk ordinals contiguous. Versions of a key numbered from 1; unchanged content makes no new version |
 | Resolution | `ProposedAction` (with its approvals) | Cannot execute without an approval. Approver ≠ proposer. Executes at most once (idempotency key). Approved amount is frozen |
 
 `Evidence` is an immutable entity owned by Investigation but not an aggregate root: it is created once and only referenced afterwards.

@@ -18,9 +18,10 @@ backend/
     reconciliation/             same shape
     investigation/
       ...
-      adapters/inbound/agent/   LangGraph graph, nodes, tools (thin: each calls a use case; Phase 3)
-      adapters/outbound/llm/    LLM provider adapters (Phase 3)
-    knowledge/                  same shape (+ embeddings, reranker adapters; Phase 3)
+      adapters/inbound/agent/   LangGraph graph, nodes, tools (thin: each calls a use case; Phase 4, planned)
+      adapters/outbound/llm/    LLM provider adapters (Phase 4, planned)
+    knowledge/                  same shape; inbound: corpus ingest and retrieval evaluation CLIs; outbound: SQL
+                                store and searches, fastembed models (Phase 3)
     resolution/                 same shape (approvals phase)
     audit/                      same shape
     bootstrap/                  composition root, settings, FastAPI app factory, DI wiring
@@ -72,9 +73,10 @@ A port exists only with a named reason. If a row cannot fill the "reason" column
 | `DiscrepancyReader` | investigation | A case needs its discrepancy's severity and replacement lineage without importing Reconciliation (anti-corruption layer, D3); test seam | read-only SQL over `recon.discrepancies`, in-memory fake |
 | `AuditLog`, `AuditUnitOfWork` | audit | The append-only chain and its transaction; Audit writes no events, so it does not use the shared `UnitOfWork`; test seam | SQL over `audit.events`, in-memory fake |
 | `CaseQueries` | investigation | The API reads case pages, case detail (discrepancy and records) and the audit history as views, without SQL in the HTTP adapter | SQL queries over `investigation`, `recon` and `audit` (tested through the API against PostgreSQL) |
-| `HypothesisGenerator` | investigation | External LLM; test seam with scripted outputs | LLM adapter, scripted fake |
-| `EmbeddingProvider` | knowledge | External model; swappable (ADR-0006) | provider adapter, hash-based fake |
-| `Reranker` | knowledge | External model; swappable (ADR-0006) | provider adapter, identity fake |
+| `HypothesisGenerator` (planned, Phase 4) | investigation | External LLM; test seam with scripted outputs | LLM adapter, scripted fake |
+| `EmbeddingProvider` | knowledge | External model; swappable (ADR-0006) | `FastembedEmbeddings`, `HashEmbeddings` fake |
+| `Reranker` | knowledge | External model; swappable (ADR-0006) | `FastembedReranker`, `IdentityReranker` (test fake, and the no-rerank row of `recon-evaluate-retrieval`) |
+| `DocumentRepository` | knowledge | Versioned documents with one embedding per chunk; `add` takes the model and the vectors, which the aggregate does not hold, so it is not a plain `<Aggregate>Repository`; test seam for ingest and evidence verification | SQL over `knowledge.*`, in-memory fake |
 | `ChunkSearch` | knowledge | The hybrid retrieval use case fuses two SQL searches (full text, pgvector) without importing SQL; test seam for fusion and reranking | SQL over `knowledge.*`, scripted fake in the unit tests |
 | `ActionExecutor` | resolution | External side effect (fake gateway) | fake gateway adapter, recording fake |
 

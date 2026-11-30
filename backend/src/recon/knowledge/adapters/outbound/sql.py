@@ -58,6 +58,9 @@ _FULL_TEXT = text(
 # fill, hiding every eligible chunk. Few eligible chunks: the planner reads them by document and
 # sorts them (exact). Many: it scans the HNSW index with the filter, and the iterative scan
 # (pgvector >= 0.8) keeps scanning until `limit` rows pass it.
+# shortcut: chunks at exactly the same distance across the limit (identical texts) are kept in
+# scan order, not by a stable key: a second ORDER BY key stops the planner using the HNSW index.
+# Fetch past the limit and choose in the outer query if duplicate texts become common.
 ITERATIVE_SCAN = text("SET LOCAL hnsw.iterative_scan = strict_order")
 VECTOR_SEARCH = text(
     f"""
