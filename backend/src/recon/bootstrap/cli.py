@@ -193,3 +193,33 @@ def ingest_corpus_main(argv: Sequence[str] | None = None) -> int:
         )
     finally:
         engine.dispose()
+
+
+def evaluate_retrieval_main(argv: Sequence[str] | None = None) -> int:
+    from recon.knowledge.adapters.inbound.evaluate_retrieval import run
+
+    try:
+        from recon.knowledge.adapters.outbound.fastembed_models import (
+            EMBEDDING_MODEL,
+            RERANKER_MODEL,
+            FastembedEmbeddings,
+            FastembedReranker,
+        )
+    except ModuleNotFoundError:
+        return _without_fastembed("recon-evaluate-retrieval")
+    from recon.knowledge.adapters.outbound.sql import SqlChunkSearch, SqlDocumentRepository
+
+    engine = create_engine(database_url())
+    try:
+        return _guarded(
+            "recon-evaluate-retrieval",
+            lambda: run(
+                argv,
+                documents=SqlDocumentRepository(engine),
+                search=SqlChunkSearch(engine),
+                embeddings=FastembedEmbeddings(EMBEDDING_MODEL),
+                reranker=FastembedReranker(RERANKER_MODEL),
+            ),
+        )
+    finally:
+        engine.dispose()

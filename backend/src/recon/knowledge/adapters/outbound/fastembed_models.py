@@ -9,6 +9,7 @@ from fastembed.rerank.cross_encoder import TextCrossEncoder
 from recon.knowledge.application.ports import Vector
 
 EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"  # ADR-0023; its 384 dimensions fix VECTOR(384)
+RERANKER_MODEL = "Xenova/ms-marco-MiniLM-L-6-v2"  # ADR-0023
 
 
 class FastembedEmbeddings:

@@ -113,6 +113,19 @@ docker compose run --rm models uv run --locked recon-ingest-corpus \
 | 2 | Nothing was ingested: no `.md` file in the directory, or a file is not a valid document (for example no `# ` title) |
 | 3 | The database is unreachable or not migrated, the model failed to load (for example its download), or fastembed is not installed on this platform. Each document is stored in its own transaction, so documents stored before the failure stay; re-running skips them and stores the rest |
 
+`recon-evaluate-retrieval` measures what production retrieves, after `recon-ingest-corpus` stored the labeled corpus. It runs the same 26 labeled queries through four retrievers over PostgreSQL: lexical (full text), vector (pgvector), hybrid (RRF fusion of both) and hybrid + rerank (`knowledge.api.HybridRetrieval`), with the models of ADR-0023, and writes a Markdown report. The committed report is [`docs/evaluation/p3-retrieval-policy-queries.md`](../docs/evaluation/p3-retrieval-policy-queries.md):
+
+```bash
+docker compose run --rm models uv run --locked recon-evaluate-retrieval \
+    --report docs/evaluation/p3-retrieval-policy-queries.md
+```
+
+| Exit code | Meaning |
+|-----------|---------|
+| 0 | The report is written |
+| 2 | Nothing was evaluated: the dataset is missing, a corpus document is not in the store, or the stored text no longer holds a labeled passage |
+| 3 | The database is unreachable or not migrated, or fastembed is not installed on this platform |
+
 ## HTTP API
 
 `recon.bootstrap.app:create_app` is the FastAPI application factory. No ASGI server is a dependency yet, so the API is exercised through `fastapi.testclient.TestClient` (`backend/tests/integration/api/`). This prints its paths:

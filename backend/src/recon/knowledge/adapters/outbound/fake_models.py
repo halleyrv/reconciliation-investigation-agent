@@ -29,7 +29,8 @@ class HashEmbeddings:
 
 
 class IdentityReranker:
-    """Scores candidates in the order given, so reranking keeps the first-stage order."""
+    """Scores candidates in the order given, so reranking keeps the first-stage order; the
+    retrieval report uses it for its hybrid row without a cross-encoder."""
 
     model = "fake-identity"
 
