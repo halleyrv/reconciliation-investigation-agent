@@ -15,7 +15,7 @@ from recon.knowledge.application.retrieval_evaluation import (
     ChunkRef,
     LabeledQuery,
     evaluate,
-    recall_at_k,
+    missed_at,
     relevant_chunks,
 )
 from recon.knowledge.domain.document import Document, DocumentKind
@@ -82,11 +82,7 @@ def _row(
     chunks = [((d.key, c.ordinal), c.content) for d in corpus.values() for c in d.chunks]
     results = [(ranker(q.query, chunks), relevant_chunks(q, corpus)) for q in queries]
     at3, at5 = evaluate(results, k=3), evaluate(results, k=5)
-    missed = [
-        q.id
-        for q, (ranked, rel) in zip(queries, results, strict=True)
-        if recall_at_k(ranked, rel, 3) < 1
-    ]
+    missed = missed_at(queries, results, k=3)
     return (
         f"| {size} | {name} | {at3.recall_at_k:.3f} | {at3.mrr:.3f} | {at3.ndcg_at_k:.3f}"
         f" | {at5.recall_at_k:.3f} | {', '.join(missed)} |"

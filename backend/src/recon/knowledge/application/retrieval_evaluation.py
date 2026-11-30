@@ -97,3 +97,16 @@ def evaluate(
         mrr=sum(reciprocal_rank(r, rel) for r, rel in rows) / count,
         ndcg_at_k=sum(ndcg_at_k(r, rel, k) for r, rel in rows) / count,
     )
+
+
+def missed_at(
+    queries: Sequence[LabeledQuery],
+    results: Sequence[tuple[Sequence[ChunkRef], frozenset[ChunkRef]]],
+    k: int,
+) -> list[str]:
+    """IDs of the queries whose relevant chunks are not all in the top ``k``."""
+    return [
+        q.id
+        for q, (ranked, relevant) in zip(queries, results, strict=True)
+        if recall_at_k(ranked, relevant, k) < 1
+    ]
