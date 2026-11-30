@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from simulator.checks import explain, find_violations, validate_files
 from simulator.cli import verify_main
-from simulator.export import columns, to_csv
+from simulator.export import DISPUTE_RESPONSE_BUSINESS_DAYS, columns, to_csv
 
 type Records = dict[str, list[dict[str, Any]]]
 
@@ -179,6 +179,54 @@ def test_checker_detects_a_holiday_list_that_differs_from_the_config(
     policy = out / "policies" / "settlement_policy.md"
     assert "2026-10-09" in policy.read_text()
     policy.write_text(policy.read_text().replace("2026-10-09", "2026-10-10"))
+    assert [v.invariant for v in find_violations(out)] == ["I9"]
+
+
+def test_checker_detects_a_refund_window_that_differs_from_the_generator(
+    clean_run: Path, tmp_path: Path
+) -> None:
+    out = _copy(clean_run, tmp_path)
+    policy = out / "policies" / "refund_limits.md"
+    assert "Refund window: 5 calendar days\n" in policy.read_text()
+    policy.write_text(policy.read_text().replace("5 calendar days", "30 calendar days"))
+    assert [v.invariant for v in find_violations(out)] == ["I9"]
+
+
+def test_checker_detects_a_reconciliation_lag_that_differs_from_the_config(
+    clean_run: Path, tmp_path: Path
+) -> None:
+    out = _copy(clean_run, tmp_path)
+    policy = out / "policies" / "transaction_reconciliation.md"
+    assert "Settlement lag: 2 business days\n" in policy.read_text()
+    policy.write_text(policy.read_text().replace("Settlement lag: 2", "Settlement lag: 3"))
+    assert [v.invariant for v in find_violations(out)] == ["I9"]
+
+
+def test_dispute_policy_counts_business_days_with_the_configured_holidays(
+    clean_run: Path,
+) -> None:
+    policy = (clean_run / "policies" / "dispute_handling.md").read_text()
+    assert f"Response window: {DISPUTE_RESPONSE_BUSINESS_DAYS} business days\n" in policy
+    assert "Bank holidays: 2026-10-09, 2026-10-20, 2026-10-28\n" in policy
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("2026-10-09", "2026-10-10"),
+        (
+            f"Response window: {DISPUTE_RESPONSE_BUSINESS_DAYS} ",
+            f"Response window: {DISPUTE_RESPONSE_BUSINESS_DAYS + 1} ",
+        ),
+    ],
+)
+def test_checker_detects_dispute_numbers_that_differ_from_the_generator(
+    clean_run: Path, tmp_path: Path, old: str, new: str
+) -> None:
+    out = _copy(clean_run, tmp_path)
+    policy = out / "policies" / "dispute_handling.md"
+    assert old in policy.read_text()
+    policy.write_text(policy.read_text().replace(old, new))
     assert [v.invariant for v in find_violations(out)] == ["I9"]
 
 

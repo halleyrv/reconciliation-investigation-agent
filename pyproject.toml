@@ -41,6 +41,11 @@ known-first-party = ["recon"]
 strict = true
 files = ["simulator/src", "simulator/tests", "backend/src", "backend/tests"]
 
+[[tool.mypy.overrides]]
+# Not installed on Intel macOS (D4); where it is installed it ships its own types.
+module = ["fastembed", "fastembed.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["simulator/tests", "backend/tests"]
 addopts = ["--strict-markers"]
@@ -125,6 +130,18 @@ source_modules = ["recon.ingestion", "recon.reconciliation"]
 forbidden_modules = ["recon.investigation"]
 
 [[tool.importlinter.contracts]]
+name = "Knowledge layers: adapters > api > application > domain"
+type = "layers"
+containers = ["recon.knowledge"]
+layers = ["adapters", "api", "application", "domain"]
+
+[[tool.importlinter.contracts]]
+name = "Knowledge decides nothing: it imports no other context"
+type = "forbidden"
+source_modules = ["recon.knowledge"]
+forbidden_modules = ["recon.ingestion", "recon.reconciliation", "recon.investigation", "recon.audit"]
+
+[[tool.importlinter.contracts]]
 name = "Audit layers: adapters > api > application > domain"
 type = "layers"
 containers = ["recon.audit"]
@@ -172,6 +189,9 @@ forbidden_modules = [
     "recon.audit.application",
     "recon.audit.adapters",
     "recon.audit.api",
+    "recon.knowledge.application",
+    "recon.knowledge.adapters",
+    "recon.knowledge.api",
     "alembic",
     "fastapi",
     "psycopg",

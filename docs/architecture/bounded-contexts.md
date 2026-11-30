@@ -9,7 +9,7 @@ Seven contexts, each owning one PostgreSQL schema and one Python package. Contex
 | **Ingestion** | `ingestion` | Idempotent import of source files, parsing, canonical source records, lineage, conflicting re-sends | Link records across sources |
 | **Reconciliation** | `recon` | Deterministic matching rules, fee schedules, match groups, discrepancy detection | Explain causes, open cases |
 | **Investigation** | `investigation` | Cases, agent runs, evidence, findings, grounding validation | Calculate money, execute actions |
-| **Knowledge** | `knowledge` | Policy and document corpus, chunking, embeddings, hybrid retrieval | Decide anything |
+| **Knowledge** | `knowledge` | Policy and document corpus, chunking, embeddings, hybrid retrieval, verification of citations against the stored text | Decide anything |
 | **Resolution** | `resolution` | Proposed actions, approvals, execution, adjustment ledger, outbox | Investigate |
 | **Audit** | `audit` | Append-only history of every domain event, with actor | Business decisions |
 | **Evaluation** | none (offline) | Compare system output with simulator ground truth | Run in production paths |
@@ -28,7 +28,7 @@ Simulator ──files (Published Language)──▶ Ingestion
                                         Reconciliation
                                               │ DiscrepancyDetected (event)
                                               ▼
-Knowledge ◀──retrieve() (Open Host)── Investigation ──ProposeAction (command)──▶ Resolution
+Knowledge ◀──retrieve/verify (OHS)─── Investigation ──ProposeAction (command)──▶ Resolution
                                               ▲                                      │
                                               └──── ActionApproved / ActionRejected ─┘
                                                      ActionExecuted (events)
@@ -42,7 +42,8 @@ Evaluation ◀── ground truth files + read models (Conformist, offline)
 | Simulator → Ingestion | Published Language | Versioned file formats (CSV/JSON) + `manifest.json`. Ingestion never imports simulator code |
 | Ingestion → Reconciliation | Published Language (Customer/Supplier) | Canonical record tables are read-only for Reconciliation. Cross-schema FKs point only upstream, to never-deleted rows (see `data-model.md` conventions) |
 | Reconciliation → Investigation | Domain event + Anti-Corruption Layer | `DiscrepancyDetected{discrepancy_id, type, delta, currency}`. Investigation translates it into a `Case` |
-| Investigation → Knowledge | Open Host Service | `knowledge.api.retrieve(query, filters) -> list[RetrievedChunk]` with chunk IDs and scores |
+| Investigation → Knowledge | Open Host Service | `HybridRetrieval.retrieve(query, filters) -> list[RetrievedChunk]` from `knowledge.api`: chunk ID, document version, section, text, first-stage ranks, RRF and rerank scores |
+| Investigation → Knowledge | Open Host Service | `VerifyEvidence.verify(claims) -> list[ClaimVerification]` from `knowledge.api`: a `Claim` is a `retrieved_fact`, `policy_interpretation`, `hypothesis` or `unknown`; the first two cite at least one `Citation` (document key, version, chunk ordinal, exact quote). Each citation is checked against the stored text of that version: `verified`, `document_version_not_found`, `chunk_not_found` or `quote_not_in_chunk` |
 | Investigation → Reconciliation / Ingestion | Open Host Service (queries) | Read-only queries through each context's `api` module. The agent's tools wrap these |
 | Investigation → Resolution | Command | `resolution.api.propose_action(case_id, action, idempotency_key)` |
 | Resolution → Investigation | Domain events | `ActionApproved`, `ActionRejected`, `ActionExecuted` update the case |
@@ -69,7 +70,7 @@ Small aggregates, referenced by ID. A large collection never lives inside an agg
 | Investigation | `Case` | State machine `open → investigating → awaiting_approval → resolved / escalated`. Optimistic version check on every change |
 | Investigation | `Finding` | Has at least one evidence link. Every amount it states equals a `calculation` evidence value |
 | Investigation | `AgentRun` | Ends exactly once. Records model, prompt version and trace ID |
-| Knowledge | `Document` (with its chunks) | Chunk ordinals contiguous. One embedding model per document version. Content hash unique |
+| Knowledge | `Document` (with its chunks) | Chunk ordinals contiguous. Versions of a key numbered from 1; unchanged content makes no new version |
 | Resolution | `ProposedAction` (with its approvals) | Cannot execute without an approval. Approver ≠ proposer. Executes at most once (idempotency key). Approved amount is frozen |
 
 `Evidence` is an immutable entity owned by Investigation but not an aggregate root: it is created once and only referenced afterwards.

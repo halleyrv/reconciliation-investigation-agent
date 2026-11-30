@@ -1,8 +1,8 @@
 # Backend
 
-The reconciliation backend: a modular monolith (ADR-0001) with one package and one PostgreSQL schema per bounded context. Phase 2a delivers the **Ingestion** context: it imports a simulator export into typed canonical tables, idempotently and in one transaction per file. Phase 2b adds the **Reconciliation** context: reference data, the deterministic matching engine and its runs. Phase 2c adds the **Investigation** context (one case per discrepancy), the **Audit** context (a hash-chained history of every event) and the HTTP API.
+The reconciliation backend: a modular monolith (ADR-0001) with one package and one PostgreSQL schema per bounded context. Phase 2a delivers the **Ingestion** context: it imports a simulator export into typed canonical tables, idempotently and in one transaction per file. Phase 2b adds the **Reconciliation** context: reference data, the deterministic matching engine and its runs. Phase 2c adds the **Investigation** context (one case per discrepancy), the **Audit** context (a hash-chained history of every event) and the HTTP API. Phase 3 adds the **Knowledge** context: a versioned, chunked policy corpus, hybrid retrieval (full text + pgvector, fused by RRF and reranked by a cross-encoder) and explicit verification of citations.
 
-Architecture rules live in [`docs/architecture/`](../docs/architecture/README.md); the tasks and evidence of each sub-phase in [`odd/tasks/p2a-ingestion.md`](../odd/tasks/p2a-ingestion.md), [`p2b-reconciliation-engine.md`](../odd/tasks/p2b-reconciliation-engine.md) and [`p2c-cases-audit-api.md`](../odd/tasks/p2c-cases-audit-api.md).
+Architecture rules live in [`docs/architecture/`](../docs/architecture/README.md); the tasks and evidence of each sub-phase in [`odd/tasks/p2a-ingestion.md`](../odd/tasks/p2a-ingestion.md), [`p2b-reconciliation-engine.md`](../odd/tasks/p2b-reconciliation-engine.md) [`p2c-cases-audit-api.md`](../odd/tasks/p2c-cases-audit-api.md) and [`p3-hybrid-rag-and-evidence-verification.md`](../odd/tasks/p3-hybrid-rag-and-evidence-verification.md).
 
 ## Run it
 
@@ -92,6 +92,47 @@ report: docs/evaluation/p2b-seed-42-orders-200.md (PASS)
 
 The database URL comes from `RECON_DATABASE_URL` (default: the Compose database, which uses trust auth on loopback and has no password).
 
+`recon-compare-retrieval` chooses the retrieval models and the chunk size by measurement (ADR-0006, ADR-0023). It scores the PostgreSQL full-text baseline, each embedding model and each embedding + reranker pair at each chunk size on the 26 labeled queries of `evaluation/retrieval/policy_queries.json`, and prints a Markdown table of recall@3, MRR, nDCG@3, recall@5 and the queries each one misses. It needs the database and downloads the models into the cache on first use. The knowledge commands below need the database migrated to `head` (migration 0006 creates the `knowledge` schema), so run them before any `downgrade`.
+
+The ONNX runtime has no Intel macOS wheel for Python 3.14, so the model commands run in Linux: in CI, or in the `models` Compose service. That service is behind the `models` profile, so `docker compose up` does not start it. It runs the repository mounted at `/repo` on a uv Python 3.14 image, keeps its own virtual environment and the downloaded models in the `models-cache` volume (the host `.venv` belongs to the host platform), starts the database, and reaches it at `db:5432`. On Intel macOS the commands exit 3 and print the `docker compose run` line to use:
+
+```bash
+docker compose run --rm models uv run --locked recon-compare-retrieval
+docker compose run --rm models uv run --locked recon-compare-retrieval --chunk-sizes 400 \
+    --embedding BAAI/bge-small-en-v1.5 --reranker Xenova/ms-marco-MiniLM-L-6-v2
+```
+
+| Exit code | Meaning |
+|-----------|---------|
+| 0 | The table is printed |
+| 3 | The database is unreachable, or fastembed is not installed on this platform |
+
+`recon-ingest-corpus` stores a directory of Markdown policies in `knowledge` (migration 0006): one document per file, keyed by its file name, chunked at 400 characters and embedded with `BAAI/bge-small-en-v1.5` (ADR-0023). A new key becomes version 1, a changed text the next version (earlier versions stay), and an unchanged text is reported and skipped, so re-running it is safe. `--effective-from YYYY-MM-DD` dates the new versions (default: today). It runs in Linux for the same reason:
+
+```bash
+docker compose run --rm models uv run --locked recon-ingest-corpus \
+    simulator/samples/orders-200-seed-42/policies --effective-from 2026-10-01
+```
+
+| Exit code | Meaning |
+|-----------|---------|
+| 0 | Every document is stored or already current; one line per document, `<key>: version <n>, stored` or `unchanged` |
+| 2 | Nothing was ingested: no `.md` file in the directory, or a file is not a valid document (for example no `# ` title) |
+| 3 | The database is unreachable or not migrated, the model failed to load (for example its download), or fastembed is not installed on this platform. Each document is stored in its own transaction, so documents stored before the failure stay; re-running skips them and stores the rest |
+
+`recon-evaluate-retrieval` measures what production retrieves, after `recon-ingest-corpus` stored the labeled corpus. It runs the same 26 labeled queries through four retrievers over PostgreSQL: lexical (full text), vector (pgvector), hybrid (RRF fusion of both) and hybrid + rerank (`knowledge.api.HybridRetrieval`), with the models of ADR-0023, and writes a Markdown report. The committed report is [`docs/evaluation/p3-retrieval-policy-queries.md`](../docs/evaluation/p3-retrieval-policy-queries.md):
+
+```bash
+docker compose run --rm models uv run --locked recon-evaluate-retrieval \
+    --report docs/evaluation/p3-retrieval-policy-queries.md
+```
+
+| Exit code | Meaning |
+|-----------|---------|
+| 0 | The report is written |
+| 2 | Nothing was evaluated: the dataset is missing, a corpus document is not in the store, or the stored text no longer holds a labeled passage |
+| 3 | The database is unreachable or not migrated, or fastembed is not installed on this platform |
+
 ## HTTP API
 
 `recon.bootstrap.app:create_app` is the FastAPI application factory. No ASGI server is a dependency yet, so the API is exercised through `fastapi.testclient.TestClient` (`backend/tests/integration/api/`). This prints its paths:
@@ -146,3 +187,9 @@ uv run --locked pytest -q backend/tests                 # needs the Compose data
 ```
 
 Unit tests (`backend/tests/unit`) use an in-memory unit of work. Integration tests (`backend/tests/integration`) create a fresh database per session, migrate it and drop it afterwards.
+
+The tests that load the real models (`backend/tests/unit/knowledge/test_fastembed_models.py`) are skipped where fastembed is not installed (Intel macOS, D4); every other knowledge test runs on deterministic fakes. CI runs them, and so does the `models` service:
+
+```bash
+docker compose run --rm models uv run --locked pytest -q backend/tests/unit/knowledge
+```

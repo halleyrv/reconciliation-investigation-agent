@@ -123,3 +123,103 @@ def evaluate_main(argv: Sequence[str] | None = None) -> int:
         )
     finally:
         engine.dispose()
+
+
+def _without_fastembed(command: str) -> int:
+    print(
+        f"{command}: fastembed is not installed on this platform;"
+        f" run it in Linux: docker compose run --rm models uv run --locked {command}",
+        file=sys.stderr,
+    )
+    return INFRASTRUCTURE_FAILURE
+
+
+# The model commands import fastembed lazily: it is missing on Intel macOS (D4), and the other
+# commands must still run there.
+
+
+def compare_retrieval_main(argv: Sequence[str] | None = None) -> int:
+    from recon.knowledge.adapters.inbound.compare_retrieval import run
+
+    try:
+        from recon.knowledge.adapters.outbound.fastembed_models import (
+            FastembedEmbeddings,
+            FastembedReranker,
+        )
+    except ModuleNotFoundError:
+        return _without_fastembed("recon-compare-retrieval")
+    from recon.knowledge.adapters.outbound.full_text_ranking import rank_by_full_text
+
+    engine = create_engine(database_url())
+    try:
+        return _guarded(
+            "recon-compare-retrieval",
+            lambda: run(
+                argv,
+                full_text=lambda query, chunks: rank_by_full_text(engine, query, chunks),
+                embeddings=FastembedEmbeddings,
+                reranker=FastembedReranker,
+            ),
+        )
+    finally:
+        engine.dispose()
+
+
+def ingest_corpus_main(argv: Sequence[str] | None = None) -> int:
+    from recon.knowledge.adapters.inbound.ingest_corpus import run
+
+    try:
+        from recon.knowledge.adapters.outbound.fastembed_models import (
+            EMBEDDING_MODEL,
+            FastembedEmbeddings,
+        )
+    except ModuleNotFoundError:
+        return _without_fastembed("recon-ingest-corpus")
+    from recon.knowledge.adapters.outbound.sql import SqlDocumentRepository
+    from recon.knowledge.application.ingest_corpus import IngestCorpus
+
+    engine = create_engine(database_url())
+    try:
+        return _guarded(
+            "recon-ingest-corpus",
+            lambda: run(
+                argv,
+                lambda: IngestCorpus(
+                    SqlDocumentRepository(engine),
+                    FastembedEmbeddings(EMBEDDING_MODEL),
+                    UuidIdGenerator(),
+                ),
+            ),
+        )
+    finally:
+        engine.dispose()
+
+
+def evaluate_retrieval_main(argv: Sequence[str] | None = None) -> int:
+    from recon.knowledge.adapters.inbound.evaluate_retrieval import run
+
+    try:
+        from recon.knowledge.adapters.outbound.fastembed_models import (
+            EMBEDDING_MODEL,
+            RERANKER_MODEL,
+            FastembedEmbeddings,
+            FastembedReranker,
+        )
+    except ModuleNotFoundError:
+        return _without_fastembed("recon-evaluate-retrieval")
+    from recon.knowledge.adapters.outbound.sql import SqlChunkSearch, SqlDocumentRepository
+
+    engine = create_engine(database_url())
+    try:
+        return _guarded(
+            "recon-evaluate-retrieval",
+            lambda: run(
+                argv,
+                documents=SqlDocumentRepository(engine),
+                search=SqlChunkSearch(engine),
+                embeddings=FastembedEmbeddings(EMBEDDING_MODEL),
+                reranker=FastembedReranker(RERANKER_MODEL),
+            ),
+        )
+    finally:
+        engine.dispose()
