@@ -52,27 +52,29 @@ _FULL_TEXT = text(
     LIMIT :limit
     """
 )
-# The nearest chunks come from the HNSW index alone, then the model and current-version filters
-# apply: joined first, the planner starts from documents and sorts every chunk instead. The
-# index returns at most hnsw.ef_search (default 40) rows per scan, so that is the candidate pool.
-# shortcut: when old versions, other models or filtered-out documents fill the pool, fewer
-# than `limit` rows return; raise ef_search or use iterative scans (pgvector >= 0.8) when the
-# corpus grows.
-VECTOR_CANDIDATES = 40
+# The eligible documents (query model, current version, filters) are an InitPlan array that
+# filters the chunk scan itself. Filtered after the scan instead, the HNSW index returns at most
+# hnsw.ef_search (default 40) rows, which superseded versions or filtered-out documents could
+# fill, hiding every eligible chunk. Few eligible chunks: the planner reads them by document and
+# sorts them (exact). Many: it scans the HNSW index with the filter, and the iterative scan
+# (pgvector >= 0.8) keeps scanning until `limit` rows pass it.
+ITERATIVE_SCAN = text("SET LOCAL hnsw.iterative_scan = strict_order")
 VECTOR_SEARCH = text(
     f"""
     WITH nearest AS MATERIALIZED (
         SELECT c.id, c.embedding <=> CAST(:query AS vector) AS distance
         FROM knowledge.document_chunks c
+        WHERE c.document_id = ANY(ARRAY(
+            SELECT d.id FROM knowledge.documents d
+            WHERE d.embedding_model = :model AND {_CURRENT} AND {_FILTERS}
+        ))
         ORDER BY c.embedding <=> CAST(:query AS vector)
-        LIMIT {VECTOR_CANDIDATES}
+        LIMIT :limit
     )
     SELECT {_HIT}, 1 - n.distance AS score
     FROM nearest n JOIN knowledge.document_chunks c ON c.id = n.id
     JOIN knowledge.documents d ON d.id = c.document_id
-    WHERE d.embedding_model = :model AND {_CURRENT} AND {_FILTERS}
     ORDER BY n.distance, d.key, c.ordinal
-    LIMIT :limit
     """
 )
 
@@ -165,14 +167,20 @@ class SqlChunkSearch:
         """Nearest chunks by cosine similarity, among documents embedded with ``model``: a
         vector of another model is not comparable."""
         params = {"query": _literal(query), "model": model, "limit": limit}
-        return self._hits(VECTOR_SEARCH, params, filters)
+        return self._hits(VECTOR_SEARCH, params, filters, setup=ITERATIVE_SCAN)
 
     def _hits(
-        self, statement: TextClause, params: dict[str, object], filters: RetrievalFilters
+        self,
+        statement: TextClause,
+        params: dict[str, object],
+        filters: RetrievalFilters,
+        setup: TextClause | None = None,
     ) -> list[ChunkHit]:
         kinds = None if filters.kinds is None else sorted(k.value for k in filters.kinds)
         keys = None if filters.document_keys is None else sorted(filters.document_keys)
-        with self._engine.connect() as connection:
+        with self._engine.begin() as connection:
+            if setup is not None:
+                connection.execute(setup)
             rows = connection.execute(statement, {**params, "kinds": kinds, "keys": keys})
             return [
                 ChunkHit(

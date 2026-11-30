@@ -15,6 +15,7 @@ from recon.knowledge.adapters.outbound.sql import (
     SqlDocumentRepository,
 )
 from recon.knowledge.application.ingest_corpus import IngestCorpus
+from recon.knowledge.application.ports import RetrievalFilters
 from recon.knowledge.domain.document import Document, DocumentKind
 from recon.shared_kernel.ports import UuidIdGenerator
 from tests.integration.conftest import SAMPLE
@@ -60,6 +61,19 @@ def test_the_database_rejects_a_second_document_with_the_same_key_and_version(
 
     with pytest.raises(IntegrityError, match="documents_key_version_key"):
         _add(repository, _document("refund_limits", FEES))
+
+
+def test_the_database_rejects_a_content_hash_that_is_not_lowercase_hex(engine: Engine) -> None:
+    rejected = pytest.raises(IntegrityError, match="documents_content_sha256_check")
+    with rejected, engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO knowledge.documents (id, key, kind, title, version, content,"
+                " content_sha256, embedding_model, effective_from) VALUES (:id, 'k',"
+                " 'policy', 'T', 1, 'x', :sha, 'm', '2026-10-01')"
+            ),
+            {"id": uuid.uuid4(), "sha": "A" * 64},
+        )
 
 
 def _stored(engine: Engine) -> tuple[SqlDocumentRepository, Document, Document]:
@@ -206,3 +220,34 @@ def test_a_stored_version_reads_back_by_key_and_version(engine: Engine) -> None:
     assert repository.get("refund_limits", 2) == v2
     assert repository.get("refund_limits", 3) is None
     assert repository.get("dispute_handling", 1) is None
+
+
+def test_vector_search_finds_current_and_filtered_chunks_past_the_superseded_ones(
+    engine: Engine,
+) -> None:
+    """More superseded chunks near the query than the index returns in one scan must not hide
+    the current version, nor the only document a filter keeps."""
+    repository = SqlDocumentRepository(engine)
+    old = "# Refund Limits\n\nRefund window: 5 calendar days.\n"
+    for version in range(1, 46):
+        _add(repository, _document("refund_limits", old, version))
+    _add(repository, _document("refund_limits", REFUNDS, version=46))
+    contract = dataclasses.replace(
+        _document("merchant_agreement", FEES), kind=DocumentKind.CONTRACT
+    )
+    _add(repository, contract)
+    query = EMBEDDINGS.embed_query(_document("x", old).chunks[0].content)
+    search = SqlChunkSearch(engine)
+    current = search.vector(query, EMBEDDINGS.model, limit=5)
+    contracts = search.vector(
+        query,
+        EMBEDDINGS.model,
+        limit=5,
+        filters=RetrievalFilters(kinds=frozenset({DocumentKind.CONTRACT})),
+    )
+
+    assert {(h.document_key, h.version) for h in current} == {
+        ("refund_limits", 46),
+        ("merchant_agreement", 1),
+    }
+    assert [(h.document_key, h.version) for h in contracts] == [("merchant_agreement", 1)]
