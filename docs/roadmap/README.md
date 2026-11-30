@@ -33,4 +33,8 @@ Phase files 3, 4 and 6–8 keep their original headings verbatim; their `Amendme
 
 ## Future ideas (out of MVP)
 
-None yet.
+Desirable once every phase is done. They extend the product and are not part of any phase until the owner writes one.
+
+| Idea | Why | Notes |
+|------|-----|-------|
+| Real-world source formats: bank statements in ISO 20022 CAMT.053 and a payment gateway export such as Stripe balance transactions | Shows that Ingestion's separation of parsing from the canonical model holds for real formats: a new adapter, not a rewrite. High signal for little cost | Test data stays synthetic (sample files in those formats, principle 11). Proposed by the agent, recorded on the owner's request (2026-11-29) |
