@@ -111,4 +111,4 @@ It runs the format check, lint, the import contracts, the type checks and the fu
 
 ## License
 
-Copyright (c) 2026 Halley Rios. All rights reserved. The code is public for review only. No license is granted to use, copy, modify or distribute it.
+Copyright (c) 2026 Halley Rios. All rights reserved.
