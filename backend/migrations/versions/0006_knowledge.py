@@ -24,7 +24,7 @@ CREATE TABLE knowledge.documents (
     title TEXT NOT NULL CHECK (title <> ''),
     version INT NOT NULL CHECK (version >= 1),
     content TEXT NOT NULL CHECK (content <> ''),
-    content_sha256 CHAR(64) NOT NULL,
+    content_sha256 CHAR(64) NOT NULL CHECK (content_sha256 ~ '^[0-9a-f]{64}$'),
     embedding_model TEXT NOT NULL CHECK (embedding_model <> ''),
     effective_from DATE NOT NULL,
     UNIQUE (key, version)

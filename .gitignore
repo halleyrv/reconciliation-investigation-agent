@@ -16,6 +16,9 @@ build/
 .env.*
 !.env.example
 
+# Local code index (CodeGraph); rebuilt by `codegraph init`
+.codegraph/
+
 # Editors and OS
 .DS_Store
 .idea/
