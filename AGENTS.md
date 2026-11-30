@@ -48,6 +48,8 @@ An AI-powered financial reconciliation and investigation system. It ingests reco
 
 1. The owner writes a phase in `docs/roadmap/phase-N-<name>.md`. Agents never rewrite it; approved changes go to its `Amendments` table.
 2. When a phase starts, the agent creates its ODD document in `odd/tasks/` and splits the phase into tasks.
+   - Acceptance criteria go as a checkbox list under each `S#` in `## Specs`, one criterion per line (`- [ ] ...`). The `## Tasks` table keeps one line per task and holds no criteria.
+   - This applies from the next ODD document on. Documents already written are not rewritten.
 3. Work goes task by task. A task is `done` only with evidence: a passing test and a commit. Generating files is not evidence.
 4. A phase is `done` only when every acceptance criterion is proven and the [phase review](docs/process/phase-review.md) has run with its critical and high findings fixed. The agent reports the phase result to the owner **before** starting the next one.
 5. Any decision with real alternatives gets an ADR in `docs/adr/`, added to the index in the same change. Accepted ADRs are never edited, only superseded.
