@@ -23,7 +23,7 @@ All phases start as pending. A phase is never marked done just because files wer
 | 1 | Financial Data Simulator | done | [phase-1](phase-1-financial-data-simulator.md) | [p1-financial-data-simulator](../../odd/tasks/p1-financial-data-simulator.md) |
 | 2 | Backend and reconciliation engine (2a ingestion, 2b engine + evaluation, 2c cases, audit, API) | done | [phase-2](phase-2-backend-and-reconciliation-engine.md) | [p2a-ingestion](../../odd/tasks/p2a-ingestion.md), [p2b-reconciliation-engine](../../odd/tasks/p2b-reconciliation-engine.md), [p2c-cases-audit-api](../../odd/tasks/p2c-cases-audit-api.md) |
 | 3 | Hybrid RAG and evidence verification | done | [phase-3](phase-3-hybrid-rag-and-evidence-verification.md) | [p3-hybrid-rag-and-evidence-verification](../../odd/tasks/p3-hybrid-rag-and-evidence-verification.md) |
-| 4 | LangGraph investigation agent | pending | [phase-4](phase-4-langgraph-investigation-agent.md) | — |
+| 4 | LangGraph investigation agent | in progress | [phase-4](phase-4-langgraph-investigation-agent.md) | [p4-langgraph-investigation-agent](../../odd/tasks/p4-langgraph-investigation-agent.md) |
 | 5 | Resolution and human approval | pending | [phase-5](phase-5-resolution-and-human-approval.md) | — |
 | 6 | Evaluation and benchmarking | pending | [phase-6](phase-6-evaluation-and-benchmarking.md) | — |
 | 7 | Frontend and product experience | pending | [phase-7](phase-7-frontend-and-product-experience.md) | — |
