@@ -1,9 +1,11 @@
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
 from recon.investigation.domain.case import CaseStatus, ReconciliationCase
+from recon.investigation.domain.hypothesis import Analysis, InvestigationPlan
 from recon.shared_kernel.actor import Actor
 from recon.shared_kernel.ports import UnitOfWork
 
@@ -105,6 +107,36 @@ class HistoryEntry:
     occurred_at: datetime
     actor: Actor
     payload: dict[str, object]
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenceItem:
+    """One piece of evidence as the LLM is shown it; ``id`` is what a finding cites."""
+
+    id: uuid.UUID
+    kind: str  # the evidence target: order, payment, refund, document_chunk, calculation, ...
+    content: str
+
+
+class GeneratorOutputRejected(Exception):
+    """The LLM's output does not match its schema; nothing from it is used or persisted."""
+
+
+class HypothesisGenerator(Protocol):
+    """The LLM behind the investigation (ADR-0005). It plans and explains; it never calculates,
+    matches or writes. Raises ``GeneratorOutputRejected`` on output that fails validation."""
+
+    @property
+    def model(self) -> str: ...
+
+    @property
+    def prompt_version(self) -> str: ...
+
+    def plan(self, discrepancy: DiscrepancySnapshot) -> InvestigationPlan: ...
+
+    def analyze(
+        self, discrepancy: DiscrepancySnapshot, evidence: Sequence[EvidenceItem]
+    ) -> Analysis: ...
 
 
 class CaseQueries(Protocol):

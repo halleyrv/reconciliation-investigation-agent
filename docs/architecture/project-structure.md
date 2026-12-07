@@ -73,7 +73,7 @@ A port exists only with a named reason. If a row cannot fill the "reason" column
 | `DiscrepancyReader` | investigation | A case needs its discrepancy's severity and replacement lineage without importing Reconciliation (anti-corruption layer, D3); test seam | read-only SQL over `recon.discrepancies`, in-memory fake |
 | `AuditLog`, `AuditUnitOfWork` | audit | The append-only chain and its transaction; Audit writes no events, so it does not use the shared `UnitOfWork`; test seam | SQL over `audit.events`, in-memory fake |
 | `CaseQueries` | investigation | The API reads case pages, case detail (discrepancy and records) and the audit history as views, without SQL in the HTTP adapter | SQL queries over `investigation`, `recon` and `audit` (tested through the API against PostgreSQL) |
-| `HypothesisGenerator` (planned, Phase 4) | investigation | External LLM; test seam with scripted outputs | LLM adapter, scripted fake |
+| `HypothesisGenerator` | investigation | External LLM; test seam with scripted outputs. Plans tools and drafts findings as domain objects (ADR-0005) | LLM adapter (T9, ADR-0025), `ScriptedHypothesisGenerator` |
 | `EmbeddingProvider` | knowledge | External model; swappable (ADR-0006) | `FastembedEmbeddings`, `HashEmbeddings` fake |
 | `Reranker` | knowledge | External model; swappable (ADR-0006) | `FastembedReranker`, `IdentityReranker` (test fake, and the no-rerank row of `recon-evaluate-retrieval`) |
 | `DocumentRepository` | knowledge | Versioned documents with one embedding per chunk; `add` takes the model and the vectors, which the aggregate does not hold, so it is not a plain `<Aggregate>Repository`; test seam for ingest and evidence verification | SQL over `knowledge.*`, in-memory fake |
