@@ -51,7 +51,7 @@ def test_a_quote_found_in_the_cited_chunk_of_the_cited_version_is_verified() -> 
     assert [(c.citation, c.outcome) for c in result.checks] == [
         (citation, CitationOutcome.VERIFIED)
     ]
-    assert result.evidence_holds
+    assert result.citations_verified
 
 
 def test_each_failed_citation_names_why_and_the_claim_does_not_hold() -> None:
@@ -74,7 +74,7 @@ def test_each_failed_citation_names_why_and_the_claim_does_not_hold() -> None:
         CitationOutcome.QUOTE_NOT_IN_CHUNK,
         CitationOutcome.QUOTE_NOT_IN_CHUNK,
     ]
-    assert not result.evidence_holds
+    assert not result.citations_verified
 
 
 def test_one_failed_citation_is_enough_to_reject_the_evidence() -> None:
@@ -84,7 +84,7 @@ def test_one_failed_citation_is_enough_to_reject_the_evidence() -> None:
         CitationOutcome.VERIFIED,
         CitationOutcome.QUOTE_NOT_IN_CHUNK,
     ]
-    assert not result.evidence_holds
+    assert not result.citations_verified
 
 
 def test_claims_without_sources_are_returned_in_order_with_nothing_to_check() -> None:
@@ -96,4 +96,24 @@ def test_claims_without_sources_are_returned_in_order_with_nothing_to_check() ->
 
     assert [r.claim for r in results] == [hypothesis, fact, unknown]
     assert [r.checks for r in results][::2] == [(), ()]
-    assert all(r.evidence_holds for r in results)
+    assert all(r.citations_verified for r in results)
+
+
+def test_a_verified_citation_of_a_replaced_version_says_it_is_superseded() -> None:
+    old = _cite("5 calendar days", version=1)
+    current = _cite("10 calendar days", version=2)
+    missing = _cite("5 calendar days", version=3)
+
+    [result] = _verifier().verify([_fact(old, current, missing)])
+
+    assert [(c.outcome, c.superseded) for c in result.checks] == [
+        (CitationOutcome.VERIFIED, True),  # the quote is there, in a version that is not current
+        (CitationOutcome.VERIFIED, False),
+        (CitationOutcome.DOCUMENT_VERSION_NOT_FOUND, False),
+    ]
+
+
+def test_a_superseded_citation_still_counts_as_verified_provenance() -> None:
+    [result] = _verifier().verify([_fact(_cite("5 calendar days", version=1))])
+
+    assert result.citations_verified
