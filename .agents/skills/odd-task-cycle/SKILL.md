@@ -35,7 +35,7 @@ Load when the owner starts, resumes or closes a task of the active phase (`odd/t
 1. **Start:** branch; run `scripts/check.sh`; append an ODD log entry with the owner's words verbatim and the baseline result (exit code, count, duration).
 2. **Build:** per rule, RED -> GREEN -> refactor; log both runs in the ODD entry of the task.
 3. **Close the task:** run `scripts/check.sh`; commit in reviewable slices (body on every type except `docs`, `style`, `chore`; no AI attribution); run the native review gate above; update the task row (status, evidence, commits) and the log.
-4. **Close the phase:** run `docs/process/phase-review.md` with an independent reviewer; fix critical and high findings with a test first; re-check only those findings; verify AC-level docs (README commands actually run, `data-model.md` against migrations, ADR index); record the report in the ODD document; report to the owner and stop.
+4. **Close the phase:** run `docs/process/phase-review.md` with an independent reviewer; fix critical and high findings with a test first; re-check only those findings; run the mutation-testing step of the phase review (ADR-0024) and record a test or a reason for each surviving mutant; verify AC-level docs (README commands actually run, `data-model.md` against migrations, ADR index); record the report in the ODD document; report to the owner and stop.
 
 ## Known Traps
 

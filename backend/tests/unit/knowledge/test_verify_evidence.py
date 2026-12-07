@@ -59,6 +59,7 @@ def test_each_failed_citation_names_why_and_the_claim_does_not_hold() -> None:
         _cite("5 calendar days", key="dispute_handling"),  # no such document
         _cite("5 calendar days", version=3),  # no such version
         _cite("5 calendar days", ordinal=7),  # no such chunk
+        _cite("5 calendar days", ordinal=2),  # one past the last chunk
         _cite("not allowed", ordinal=0),  # the text is in chunk 1, not the cited chunk 0
         _cite("5 calendar days", version=2),  # version 2 says 10 days
         _cite("refund window: 5 calendar days."),  # exact text only: the case differs
@@ -70,10 +71,12 @@ def test_each_failed_citation_names_why_and_the_claim_does_not_hold() -> None:
         CitationOutcome.DOCUMENT_VERSION_NOT_FOUND,
         CitationOutcome.DOCUMENT_VERSION_NOT_FOUND,
         CitationOutcome.CHUNK_NOT_FOUND,
+        CitationOutcome.CHUNK_NOT_FOUND,
         CitationOutcome.QUOTE_NOT_IN_CHUNK,
         CitationOutcome.QUOTE_NOT_IN_CHUNK,
         CitationOutcome.QUOTE_NOT_IN_CHUNK,
     ]
+    assert [c.citation for c in result.checks] == list(citations)
     assert not result.citations_verified
 
 

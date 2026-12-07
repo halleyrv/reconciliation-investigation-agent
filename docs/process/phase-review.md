@@ -8,8 +8,9 @@ Every phase ends with a strict senior-level code review. A phase is not `done` u
 2. **No new features.** The review checks what the phase asked for. Scope gaps are reported, not built.
 3. **Run the tests.** `scripts/check.sh` and any phase-specific command its acceptance criteria name (for example the evaluation command). Report the observed output, not an expectation.
 4. **Fix before done.** Critical and high findings are fixed, each with a test that reproduces it first (TDD bug-fix rule). The re-review checks only those findings, not a new full sweep.
-5. **Record it.** The report goes into the phase's ODD document (`odd/tasks/pN-<name>.md`) as evidence, next to the acceptance criteria.
-6. **Stop.** The phase result, including this report, goes to the owner. The next phase does not start before that.
+5. **Mutation testing (ADR-0024).** Run it once on the domain and application code the phase added or changed, as described in [Mutation testing](#mutation-testing). Every surviving mutant gets a test or a written reason; a survivor that is a missing test is a High finding (a missing test for a business rule).
+6. **Record it.** The report goes into the phase's ODD document (`odd/tasks/pN-<name>.md`) as evidence, next to the acceptance criteria.
+7. **Stop.** The phase result, including this report, goes to the owner. The next phase does not start before that.
 
 ## Checklist
 
@@ -25,6 +26,35 @@ Every phase ends with a strict senior-level code review. A phase is not `done` u
 | 8 | Are tests meaningful, or do they only test implementation details? |
 | 9 | Are there security issues? |
 | 10 | Is the code unnecessarily complex? |
+
+## Mutation testing
+
+`mutmut` changes the code in small ways (for example `<` into `<=`, or `continue` into `break`) and runs the tests against each change. A change no test notices is a surviving mutant: either a missing test, or a change that does not alter behavior. Only a person can tell which, so it runs here and never in `scripts/check.sh` (ADR-0024).
+
+Run it in a scratch copy, never in the working tree. It writes a `mutants/` directory and the configuration below is not committed:
+
+```bash
+scratch=$(mktemp -d)
+git archive HEAD | tar -x -C "$scratch"
+cd "$scratch" && uv sync --locked
+cat >> backend/pyproject.toml <<'TOML'
+
+[tool.mutmut]
+source_paths = ["src"]
+only_mutate = ["src/recon/<context>/domain/*"]  # the code the phase added or changed
+pytest_add_cli_args_test_selection = ["tests/unit/<context>/test_<module>.py"]
+also_copy = ["tests"]
+TOML
+cd backend
+uv run --with mutmut==3.10.0 mutmut run --max-children 8
+uv run --with mutmut==3.10.0 mutmut results         # the survivors
+uv run --with mutmut==3.10.0 mutmut show <mutant>   # the diff of one survivor
+```
+
+- Run it from `backend/`. `mutmut` names modules after their path and strips only a leading `src.`, so from the repository root nothing matches.
+- Select only the unit test files that exercise the mutated code. Some unit tests read repository files through a path relative to their own location; that path does not exist inside `mutants/`.
+- A `timeout` under load is not a result. Rerun that mutant alone (`mutmut run <mutant>`) before counting it.
+- Record in the ODD document: the tool and its version, mutants killed and surviving per file, and a test or a reason for each survivor. Then remove the scratch directory.
 
 ## Severity
 

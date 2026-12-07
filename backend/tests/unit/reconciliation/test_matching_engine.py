@@ -10,7 +10,14 @@ from datetime import date, timedelta
 
 import pytest
 
-from recon.reconciliation.domain.records import BankTransaction, Order, Source, SourceConflict
+from recon.reconciliation.domain.records import (
+    BankTransaction,
+    Order,
+    RecordRef,
+    Source,
+    SourceConflict,
+)
+from recon.reconciliation.domain.results import MatchMember
 
 from .book import CALENDAR, MONDAY, Book, at, clean_book, found, linked_orders, ref, usd
 
@@ -77,6 +84,8 @@ def test_an_authorized_refund_is_clean() -> None:
 
     assert found(result) == []
     assert linked_orders(result) == ALL
+    [group] = result.groups
+    assert MatchMember(ref(RFD, "RFD-000001"), "refund") in group.members
 
 
 def test_a_refund_authorized_for_less_or_after_the_fact_is_unauthorized() -> None:
@@ -388,3 +397,110 @@ def test_reference_mismatch_for_a_fee_of_an_unknown_payment_and_an_unknown_batch
 
     refs = {next(iter(r)).external_id for t, r, _ in found(result) if t == "reference_mismatch"}
     assert refs == {"FEE-000001", "PAY-000002", "FEE-000002"}
+
+
+def test_every_unauthorized_refund_is_reported_whatever_comes_before_it() -> None:
+    book = clean_book()
+    book.refund("RFD-000001", book.payments[0], 1_000, authorized=True)
+    book.refund("RFD-000002", book.payments[1], 2_000, authorized=True)
+    book.refund("RFD-000003", book.payments[1], 2_000, authorized=True, minutes=90)
+    book.refund("RFD-000004", book.payments[2], 3_000, authorized=False)
+    book.close()
+
+    result = book.run()
+
+    unauthorized = [(r, d) for t, r, d in found(result) if t == "unauthorized_refund"]
+    records = frozenset({ref(ORD, "ORD-000003"), ref(PAY, "PAY-000003"), ref(RFD, "RFD-000004")})
+    assert unauthorized == [(records, -3_000)]
+
+
+def test_a_fee_mismatch_is_found_after_fees_the_rule_cannot_price() -> None:
+    book = clean_book()
+    book.fees[0] = replace(book.fees[0], payment_ref="PAY-000404")  # dangling payment
+    book.fees[1] = replace(book.fees[1], fee_type="chargeback")  # no schedule for it
+    book.replace_fee("FEE-000003", book.fees[2].amount.amount_minor + 5)
+    book.close()
+
+    mismatched = [(r, d) for t, r, d in found(book.run()) if t == "fee_mismatch"]
+
+    assert mismatched == [(frozenset({ref(PAY, "PAY-000003"), ref(FEE, "FEE-000003")}), 5)]
+
+
+def test_a_payment_of_no_order_without_a_fee_and_its_unauthorized_refund() -> None:
+    book = clean_book()
+    orphan = book.pay("PAY-000099", "ORD-000099", 7_700, at(MONDAY, 11), batch="STL-000001")
+    book.fees.pop()  # this payment was charged no fee
+    book.refund("RFD-000099", orphan, 700, authorized=False)
+    book.close()
+
+    assert found(book.run()) == [
+        ("missing_in_orders", frozenset({ref(PAY, "PAY-000099")}), 7_700),
+        ("unauthorized_refund", frozenset({ref(PAY, "PAY-000099"), ref(RFD, "RFD-000099")}), -700),
+    ]
+
+
+def test_events_on_the_same_moment_or_day_are_in_sequence() -> None:
+    book = clean_book()
+    book.orders[0] = replace(book.orders[0], placed_at=book.payments[0].captured_at)
+    book.close()
+    book.bank[0] = replace(book.bank[0], value_date=MONDAY)  # paid out on the batch day
+
+    result = book.run()
+
+    assert found(result) == []
+    assert linked_orders(result) == ALL
+
+
+def test_a_payout_of_a_batch_with_no_members_is_an_amount_mismatch() -> None:
+    book = clean_book()
+    book.close()
+    book.close("STL-000002")
+    book.settlements[1] = replace(book.settlements[1], net_amount=usd(500))
+    book.bank[1] = replace(book.bank[1], amount=usd(500))
+
+    result = book.run()
+
+    assert found(result) == [("amount_mismatch", frozenset({ref(STL, "STL-000002")}), 500)]
+    assert linked_orders(result) == ALL
+
+
+def test_a_batch_with_a_disputed_payout_is_not_linked_and_the_next_batch_still_is() -> None:
+    book = clean_book()
+    book.sale(4, 2_000, batch="STL-000002")
+    book.close()
+    book.close("STL-000002")
+    book.conflicts.append(SourceConflict(BNK, "BNK-000001"))
+
+    result = book.run()
+
+    assert found(result) == [("source_conflict", frozenset({ref(BNK, "BNK-000001")}), 0)]
+    assert [g.rule_code for g in result.groups] == ["settlement_batch"]
+    assert linked_orders(result) == {"ORD-000004"}
+
+
+def test_a_batch_with_a_payment_captured_after_its_batch_date_is_not_linked() -> None:
+    book = clean_book()
+    book.payments[2] = replace(book.payments[2], captured_at=at(MONDAY + timedelta(days=1), 1))
+    book.close()
+
+    result = book.run()
+
+    records = frozenset({ref(PAY, "PAY-000003"), ref(STL, "STL-000001")})
+    assert found(result) == [("sequence_violation", records, 0)]
+    assert result.groups == ()
+
+
+@pytest.mark.parametrize("disputed", [ref(FEE, "FEE-000002"), ref(RFD, "RFD-000001")])
+def test_an_order_whose_fee_or_refund_alone_is_disputed_loses_its_clean_link(
+    disputed: RecordRef,
+) -> None:
+    book = clean_book()
+    book.refund("RFD-000001", book.payments[1], 1_000, authorized=True)
+    book.close()
+    book.conflicts.append(SourceConflict(disputed.source, disputed.external_id))
+
+    result = book.run()
+
+    assert found(result) == [("source_conflict", frozenset({disputed}), 0)]
+    assert len(result.groups) == 1  # the batch itself is undisputed
+    assert linked_orders(result) == ALL - {"ORD-000002"}
