@@ -1,5 +1,8 @@
 """Explicit evidence verification (S7): each citation of a claim is checked against the stored
-text of the version it cites. The check is exact and deterministic; no model takes part."""
+text of the version it cites. The check is exact and deterministic; no model takes part.
+
+It proves provenance, not support: a verified citation quotes text that exists where it says,
+which does not mean the text backs the claim's statement (Phase 3 follow-up M1)."""
 
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -20,6 +23,7 @@ class CitationOutcome(StrEnum):
 class CitationCheck:
     citation: Citation
     outcome: CitationOutcome
+    superseded: bool  # a later version of the cited document is stored
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,8 +32,8 @@ class ClaimVerification:
     checks: tuple[CitationCheck, ...]  # one per citation, in citation order
 
     @property
-    def evidence_holds(self) -> bool:
-        """Every citation is verified; true for a claim that cites nothing."""
+    def citations_verified(self) -> bool:
+        """Every citation is verified, superseded or not; true for a claim that cites nothing."""
         return all(c.outcome is CitationOutcome.VERIFIED for c in self.checks)
 
 
@@ -40,18 +44,20 @@ class VerifyEvidence:
     def verify(self, claims: Iterable[Claim]) -> list[ClaimVerification]:
         """One result per claim, in the order given."""
         return [
-            ClaimVerification(
-                claim, tuple(CitationCheck(c, self._check(c)) for c in claim.citations)
-            )
+            ClaimVerification(claim, tuple(self._check(c) for c in claim.citations))
             for claim in claims
         ]
 
-    def _check(self, citation: Citation) -> CitationOutcome:
+    def _check(self, citation: Citation) -> CitationCheck:
         document = self._documents.get(citation.document_key, citation.version)
         if document is None:
-            return CitationOutcome.DOCUMENT_VERSION_NOT_FOUND
+            return CitationCheck(citation, CitationOutcome.DOCUMENT_VERSION_NOT_FOUND, False)
+        latest = self._documents.latest(citation.document_key)
+        superseded = latest is not None and latest.version > citation.version
         if citation.ordinal >= len(document.chunks):
-            return CitationOutcome.CHUNK_NOT_FOUND
-        if citation.quote not in document.chunks[citation.ordinal].content:
-            return CitationOutcome.QUOTE_NOT_IN_CHUNK
-        return CitationOutcome.VERIFIED
+            outcome = CitationOutcome.CHUNK_NOT_FOUND
+        elif citation.quote not in document.chunks[citation.ordinal].content:
+            outcome = CitationOutcome.QUOTE_NOT_IN_CHUNK
+        else:
+            outcome = CitationOutcome.VERIFIED
+        return CitationCheck(citation, outcome, superseded)
