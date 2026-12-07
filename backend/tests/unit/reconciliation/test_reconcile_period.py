@@ -66,7 +66,12 @@ def test_a_run_records_groups_discrepancies_and_one_event_each_then_completes() 
 
     run = _reconcile(uow)(COVERED)
 
-    assert (run.status, run.finished_at, run.ruleset_version) == (RunStatus.COMPLETED, NOW, "v1")
+    assert (run.status, run.started_at, run.finished_at, run.ruleset_version) == (
+        RunStatus.COMPLETED,
+        NOW,
+        NOW,
+        "v1",
+    )
     state = uow.committed
     assert state.runs == {run.id: run}
     assert len(state.groups) == 1

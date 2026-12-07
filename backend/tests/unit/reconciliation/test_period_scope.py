@@ -86,3 +86,16 @@ def test_anchor_dates_follow_the_batch_else_the_record_own_date() -> None:
     assert snapshot.anchor_of(RecordRef(Source.ORDERS, "ORD-000001")) == MONDAY
     assert snapshot.anchor_of(RecordRef(Source.ORDERS, "ORD-000009")) == TUESDAY
     assert snapshot.anchor_of(RecordRef(Source.BANK_TRANSACTIONS, "BNK-000002")) == TUESDAY
+
+
+def test_a_discrepancy_with_no_dated_record_belongs_to_no_period() -> None:
+    book = Book()
+    book.sale(1, 10_000)
+    book.fees[0] = replace(book.fees[0], payment_ref="PAY-000404", settlement_ref="STL-000404")
+    book.close()
+
+    whole, monday = _run(book, None), _run(book, MONDAY_ONLY)
+
+    fee = frozenset({RecordRef(Source.FEES, "FEE-000001")})
+    assert found(whole) == [("reference_mismatch", fee, 0)]
+    assert found(monday) == []
