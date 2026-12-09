@@ -4,7 +4,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
+from recon.investigation.domain.agent_run import AgentRun
 from recon.investigation.domain.case import CaseStatus, ReconciliationCase
+from recon.investigation.domain.evidence import Calculation, Evidence, Finding
 from recon.investigation.domain.hypothesis import Analysis, InvestigationPlan
 from recon.shared_kernel.actor import Actor
 from recon.shared_kernel.ports import UnitOfWork
@@ -56,12 +58,50 @@ class CaseRepository(Protocol):
         ...
 
 
+class AgentRunRepository(Protocol):
+    def add(self, run: AgentRun) -> bool:
+        """Insert the run; ``False`` when its thread already has one (nothing written)."""
+        ...
+
+    def by_thread(self, thread_id: str) -> AgentRun | None: ...
+
+    def get(self, run_id: uuid.UUID) -> AgentRun | None:
+        """Read the run and lock it until the transaction ends: it cannot end while evidence
+        or a finding is being recorded for it, and two ends of it run one after the other."""
+        ...
+
+    def finish(self, run: AgentRun) -> bool:
+        """Store the run's end if the stored one is still running; ``False`` (nothing written)
+        when it already ended."""
+        ...
+
+
+class InvestigationRecords(Protocol):
+    """The insert-only records of an investigation: evidence, calculations and findings."""
+
+    def add_evidence(self, evidence: Evidence) -> None: ...
+
+    def evidence_ids_of_run(self, run_id: uuid.UUID) -> frozenset[uuid.UUID]: ...
+
+    def add_calculation(self, calculation: Calculation) -> None: ...
+
+    def add_finding(self, finding: Finding) -> None:
+        """Insert the finding with the evidence it cites."""
+        ...
+
+
 class InvestigationUnitOfWork(UnitOfWork, Protocol):
     @property
     def cases(self) -> CaseRepository: ...
 
     @property
     def discrepancies(self) -> DiscrepancyReader: ...
+
+    @property
+    def agent_runs(self) -> AgentRunRepository: ...
+
+    @property
+    def records(self) -> InvestigationRecords: ...
 
 
 @dataclass(frozen=True, slots=True)

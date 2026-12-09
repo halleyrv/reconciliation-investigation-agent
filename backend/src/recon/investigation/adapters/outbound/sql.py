@@ -12,7 +12,16 @@ from sqlalchemy import Row, column, select, table, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, sessionmaker
 
-from recon.investigation.adapters.outbound.orm import CaseRow, OutboxRow
+from recon.investigation.adapters.outbound.orm import (
+    AgentRunRow,
+    CalculationInputRow,
+    CalculationRow,
+    CaseRow,
+    EvidenceRow,
+    FindingEvidenceRow,
+    FindingRow,
+    OutboxRow,
+)
 from recon.investigation.application.ports import (
     CaseDetail,
     CaseFilter,
@@ -21,12 +30,14 @@ from recon.investigation.application.ports import (
     HistoryEntry,
     RecordRef,
 )
+from recon.investigation.domain.agent_run import AgentRun, RunStatus
 from recon.investigation.domain.case import (
     CaseStatus,
     CloseReason,
     Priority,
     ReconciliationCase,
 )
+from recon.investigation.domain.evidence import Calculation, Evidence, Finding
 from recon.shared_kernel.actor import Actor, ActorType
 from recon.shared_kernel.events import DomainEvent, outbox_columns
 
@@ -117,6 +128,148 @@ class SqlAlchemyCases:
             .returning(CaseRow.id)
         ).first()
         return inserted is not None
+
+
+def _run_from_row(row: AgentRunRow) -> AgentRun:
+    return AgentRun(
+        id=row.id,
+        case_id=row.case_id,
+        thread_id=row.thread_id,
+        graph_version=row.graph_version,
+        model=row.model,
+        prompt_version=row.prompt_version,
+        trace_id=row.trace_id,
+        started_at=row.started_at,
+        status=RunStatus(row.status),
+        input_tokens=row.input_tokens,
+        output_tokens=row.output_tokens,
+        finished_at=row.finished_at,
+    )
+
+
+class SqlAlchemyAgentRuns:
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def add(self, run: AgentRun) -> bool:
+        # waits for a concurrent insert of the same thread, then skips it
+        inserted = self._session.execute(
+            insert(AgentRunRow)
+            .values(
+                id=run.id,
+                case_id=run.case_id,
+                thread_id=run.thread_id,
+                graph_version=run.graph_version,
+                model=run.model,
+                prompt_version=run.prompt_version,
+                trace_id=run.trace_id,
+                status=run.status.value,
+                input_tokens=run.input_tokens,
+                output_tokens=run.output_tokens,
+                started_at=run.started_at,
+                finished_at=run.finished_at,
+            )
+            .on_conflict_do_nothing(index_elements=[AgentRunRow.thread_id])
+            .returning(AgentRunRow.id)
+        ).first()
+        return inserted is not None
+
+    def by_thread(self, thread_id: str) -> AgentRun | None:
+        row = self._session.scalars(
+            select(AgentRunRow).where(AgentRunRow.thread_id == thread_id)
+        ).one_or_none()
+        return None if row is None else _run_from_row(row)
+
+    def get(self, run_id: uuid.UUID) -> AgentRun | None:
+        row = self._session.scalars(
+            select(AgentRunRow).where(AgentRunRow.id == run_id).with_for_update()
+        ).one_or_none()
+        return None if row is None else _run_from_row(row)
+
+    def finish(self, run: AgentRun) -> bool:
+        finished = self._session.execute(
+            update(AgentRunRow)
+            .where(AgentRunRow.id == run.id, AgentRunRow.status == RunStatus.RUNNING.value)
+            .values(
+                status=run.status.value,
+                input_tokens=run.input_tokens,
+                output_tokens=run.output_tokens,
+                finished_at=run.finished_at,
+            )
+            .returning(AgentRunRow.id)
+            .execution_options(synchronize_session=False)
+        ).first()
+        return finished is not None
+
+
+def _target_column(kind: str) -> str:
+    return f"{kind}_id"  # the exclusive arc names each target column after its kind
+
+
+class SqlInvestigationRecords:
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def add_evidence(self, evidence: Evidence) -> None:
+        self._session.add(
+            EvidenceRow(
+                id=evidence.id,
+                case_id=evidence.case_id,
+                agent_run_id=evidence.agent_run_id,
+                snapshot=dict(evidence.snapshot),
+                snapshot_sha256=evidence.snapshot_sha256,
+                captured_at=evidence.captured_at,
+                **{_target_column(evidence.target.kind): evidence.target.id},
+            )
+        )
+
+    def evidence_ids_of_run(self, run_id: uuid.UUID) -> frozenset[uuid.UUID]:
+        self._session.flush()
+        return frozenset(
+            self._session.scalars(select(EvidenceRow.id).where(EvidenceRow.agent_run_id == run_id))
+        )
+
+    def add_calculation(self, calculation: Calculation) -> None:
+        self._session.add(
+            CalculationRow(
+                id=calculation.id,
+                case_id=calculation.case_id,
+                formula_code=calculation.formula_code,
+                result_minor=calculation.result.amount_minor,
+                currency=calculation.result.currency,
+                computed_at=calculation.computed_at,
+            )
+        )
+        self._session.flush()  # the inputs reference it
+        self._session.add_all(
+            CalculationInputRow(
+                calculation_id=calculation.id,
+                ordinal=ordinal,
+                **{_target_column(record.kind): record.id},
+            )
+            for ordinal, record in enumerate(calculation.inputs)
+        )
+
+    def add_finding(self, finding: Finding) -> None:
+        draft = finding.draft
+        self._session.add(
+            FindingRow(
+                id=finding.id,
+                case_id=finding.case_id,
+                agent_run_id=finding.agent_run_id,
+                hypothesis=draft.hypothesis,
+                conclusion=draft.conclusion,
+                confidence=draft.confidence,
+                recorded_at=finding.recorded_at,
+            )
+        )
+        self._session.flush()  # its citations reference it
+        self._session.add_all(
+            FindingEvidenceRow(
+                finding_id=finding.id, agent_run_id=finding.agent_run_id, evidence_id=evidence_id
+            )
+            for evidence_id in sorted(draft.evidence_ids)
+        )
 
 
 class SqlDiscrepancies:
@@ -260,6 +413,8 @@ class SqlAlchemyInvestigationUnitOfWork:
 
     cases: SqlAlchemyCases
     discrepancies: SqlDiscrepancies
+    agent_runs: SqlAlchemyAgentRuns
+    records: SqlInvestigationRecords
 
     def __init__(self, session_factory: sessionmaker[Session], *, actor: Actor) -> None:
         self._session_factory = session_factory
@@ -269,6 +424,8 @@ class SqlAlchemyInvestigationUnitOfWork:
         self._session = self._session_factory()
         self.cases = SqlAlchemyCases(self._session)
         self.discrepancies = SqlDiscrepancies(self._session)
+        self.agent_runs = SqlAlchemyAgentRuns(self._session)
+        self.records = SqlInvestigationRecords(self._session)
         return self
 
     def __exit__(

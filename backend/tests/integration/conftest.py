@@ -50,7 +50,10 @@ def engine(migrated_url: str) -> Iterator[Engine]:
         connection.execute(
             text(
                 "TRUNCATE knowledge.document_chunks, knowledge.documents,"
-                " audit.events, investigation.outbox, investigation.cases,"
+                " audit.events, investigation.finding_evidence, investigation.findings,"
+                " investigation.evidence, investigation.calculation_inputs,"
+                " investigation.calculations, investigation.agent_runs,"
+                " investigation.outbox, investigation.cases,"
                 " recon.outbox, recon.discrepancy_records, recon.discrepancies,"
                 " recon.match_group_members, recon.match_groups, recon.reconciliation_runs,"
                 " recon.fee_schedules, recon.holidays, recon.calendar_years, ingestion.outbox,"
