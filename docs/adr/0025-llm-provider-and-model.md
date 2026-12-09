@@ -1,42 +1,45 @@
-# ADR-0025: The investigation agent uses Claude Opus 5.5 through the Anthropic SDK with structured outputs
+# ADR-0025: The investigation agent uses the Gemini API free tier, with structured outputs
 
-- **Status:** Proposed
-- **Date:** 2026-12-07
-- **Related:** ADR-0005, docs/roadmap/phase-4-langgraph-investigation-agent.md (amendment 2026-11-09), odd/tasks/p4-langgraph-investigation-agent.md (S10, D2)
+- **Status:** Accepted (owner, 2026-12-09: "si")
+- **Date:** 2026-12-09
+- **Related:** ADR-0005, docs/roadmap/phase-4-langgraph-investigation-agent.md (amendment 2026-11-09), odd/tasks/p4-langgraph-investigation-agent.md (S10, D2, L10)
+- **Kind:** Agent (LLM provider)
 
 ## Context
 
-ADR-0005 puts the LLM behind the `HypothesisGenerator` port, proposes Anthropic Claude and leaves the exact model ID to Phase 4. The phase amendment of 2026-11-09 asks for the provider and the model ID, verified against current documentation.
+ADR-0005 puts the LLM behind the `HypothesisGenerator` port and leaves the provider and the exact model ID to Phase 4. It names Anthropic Claude as a proposed default, not a decision.
 
-The LLM plans which read-only tools to call and explains findings that cite evidence IDs. It never calculates or matches (principle 3). Its output must be rejected when it does not match a schema (S3), so the provider must constrain or validate structured output.
+The LLM plans which read-only tools to call and explains findings that cite evidence IDs. It never calculates or matches (principle 3). Output that does not match the schema in `investigation/adapters/outbound/llm/schema.py` is rejected (S3), so the provider must return structured output that the schema can validate.
 
-Documentation checked on 2026-12-07:
+The owner's constraint is cost: the project is a portfolio project, and the owner asked for a free model. The quality gate never calls a real LLM (A5). Real calls happen only in the T9 manual run and the Phase 6 evaluation.
 
-- Models overview, `https://platform.claude.com/docs/en/about-claude/models/overview.md`: the current models are Claude Fable 5.2 (`claude-fable-5-2`, $8 / $40 per million input / output tokens), Claude Opus 5.5 (`claude-opus-5-5`, $4 / $20), Claude Sonnet 5.5 (`claude-sonnet-5-5`, $2 / $10) and Claude Haiku 5.5 (`claude-haiku-5-5`, from $0.10 / $0.50). The page recommends Opus 5.5 as the starting point for most workloads. Opus 5.5: 1M-token context, 128K output, adaptive thinking always on, default effort `medium`, retirement not sooner than 2027-09-22. Dateless IDs are pinned snapshots.
-- Structured outputs, `https://platform.claude.com/docs/en/build-with-claude/structured-outputs.md`: generally available on all four models. The Python SDK's `client.messages.parse(..., output_format=<Pydantic model>)` sends the schema as `output_config.format`, validates the answer and returns it in `parsed_output`. Unsupported: recursive schemas, `oneOf`, `not`; `minimum`/`maximum`/length limits are moved to descriptions and checked locally by Pydantic.
+Documentation checked:
+
+- Gemini API pricing, `https://aistudio.google.com/docs/pricing` (2026-12-09): a free tier exists ("Free input & output tokens", "Limited access to certain models"). On the free tier, content is "used to improve our products". Several Flash and Flash-Lite models are free; Gemini 4 Carbon, Neon and Argon are not. The page gives no request rate limits for the free tier.
+- Amazon Bedrock, `https://docs.aws.amazon.com/bedrock/latest/userguide/what-is-bedrock.html` (2026-12-09): providers are Amazon, Anthropic, DeepSeek, Moonshot AI, MiniMax, OpenAI and xAI. Gemini is not hosted on Bedrock.
+- OpenAI pricing, `https://developers.openai.com/api/docs/pricing` (2026-12-09): the smallest current models cost from $0.05 to $0.20 per million input tokens. The page does not say which models support JSON-schema structured output.
+- Anthropic models overview and structured outputs (2026-12-07): `claude-opus-5-5` at $4 / $20 per million input / output tokens, `claude-haiku-5-5` from $0.10 / $0.50; structured outputs are generally available.
 
 ## Decision
 
-The real `HypothesisGenerator` adapter calls `claude-opus-5-5` through the official `anthropic` Python SDK, in `investigation/adapters/outbound/llm/` only. It asks for structured output with `messages.parse` and the Pydantic schema in `llm/schema.py` (`PlanOutput`, `AnalysisOutput`), then maps the answer to domain objects through the same functions the scripted fake uses. Any output the schema or a domain invariant rejects becomes `GeneratorOutputRejected`, and nothing from it is used or persisted.
+The real `HypothesisGenerator` adapter calls a free-tier model of the Gemini API, in `investigation/adapters/outbound/llm/` only. It asks for structured output with the JSON schema of `PlanOutput` and `AnalysisOutput`, then maps the answer through the same parse functions as the scripted fake. Output the schema or a domain invariant rejects becomes `GeneratorOutputRejected`, and nothing from it is used or persisted.
 
-Details for the adapter (T9):
+The exact model ID is chosen in T9, before the adapter is written. It is the free-tier model that accepts the schema as structured output, checked against the Gemini API documentation of that day. T9 records the ID, the documentation checked and the observed rate limits in a new ADR.
 
-- Effort is set explicitly, because Opus 5.5 defaults to `medium`; the value is part of the recorded prompt version.
-- A `refusal` stop reason is treated as rejected output.
-- The model ID and prompt version are recorded on every agent run (ADR-0005, S9).
+The data-use clause of the free tier is acceptable because every record is synthetic (principle 11). This decision must be revisited before any real data is processed.
 
 ## Alternatives considered
 
 | Alternative | Why not |
 |-------------|---------|
-| Claude Sonnet 5.5 (`claude-sonnet-5-5`) | Half the price, but the documentation recommends Opus 5.5 as the starting point and nothing measured yet says Sonnet is good enough. The Phase 6 evaluation can compare them; the port makes the swap a configuration change |
-| Claude Fable 5.2 (`claude-fable-5-2`) | Twice the price of Opus 5.5, meant for long-horizon reasoning the agent does not do: the graph bounds the loop and the tools do the work |
-| `langchain_anthropic` chat model inside LangGraph | Adds a dependency layer between the SDK and the port. LangGraph nodes call the port, not a LangChain chat model, so the agent does not need it |
-| Tool use with forced `tool_choice` to get JSON | Rejected with a 400 on Opus 5.5; structured outputs is the documented way to constrain the answer |
-| Another provider | ADR-0005 already proposed Anthropic, and the port keeps that choice replaceable |
+| OpenAI with the owner's existing key | It costs money, though little. It stays the first fallback: if the free tier's rate limits or terms block T9 or the Phase 6 evaluation, a second adapter replaces the Gemini one behind the port |
+| Anthropic Claude (`claude-opus-5-5`, ADR-0005's proposal) | It needs a new paid account, and the owner asked for a free model |
+| Amazon Bedrock | It does not host Gemini, it is not free, and it needs an AWS account. Changing models is already a change of one adapter behind the port |
+| Strands Agents, alone or inside LangGraph nodes | The phase requires LangGraph, and Strands brings a second orchestrator with its own loop, which would let the model pick tools outside the bounded graph that `verify_findings` checks |
+| A local model (Ollama) | Free and offline, but weaker, and it runs only on the developer's machine, so a deployed demo could not use it |
 
 ## Consequences
 
-- **Positive:** One SDK and one schema; the fake and the real adapter reject the same output, so the graph tests cover the rejection path without a provider.
-- **Negative:** Real runs cost money and need credentials; the gate never calls the provider (A5). Thinking cannot be turned off on Opus 5.5, so latency and output tokens include it.
-- **Follow-ups:** T9 adds the `anthropic` dependency and narrows the import contract "Backend has no LangGraph or LLM SDK dependency" so the SDK is allowed in `investigation/adapters/outbound/llm/` only. The Phase 6 evaluation measures whether a cheaper model holds quality.
+- **Positive:** No cost for development and evaluation. The provider stays one adapter behind the port; the schema, the fake and the graph tests do not change when it does.
+- **Negative:** The free tier's rate limits are not published on the pricing page and may cap the Phase 6 evaluation. Its terms can change. Data sent on the free tier is used by Google.
+- **Follow-ups:** T9 picks and records the model ID and its rate limits, adds the Gemini SDK, and narrows the import contract "Backend has no LangGraph or LLM SDK dependency" so the SDK is allowed in `investigation/adapters/outbound/llm/` only. If the free tier blocks the work, T9 writes the OpenAI adapter instead, in a new ADR.
