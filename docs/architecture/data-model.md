@@ -158,8 +158,7 @@ Notes:
 ### `investigation`
 
 ```sql
--- Built in migration 0003 (Phase 2c): cases and outbox. The other tables arrive with the
--- investigation agent phase.
+-- Built in migration 0003 (Phase 2c): cases and outbox.
 cases(id UUID PK, discrepancy_id UUID NOT NULL UNIQUE REFERENCES recon.discrepancies,
       status TEXT NOT NULL CHECK IN ('open','investigating','awaiting_approval','resolved','escalated'),
       priority TEXT NOT NULL CHECK IN ('low','medium','high'), assignee_id TEXT CHECK (<> ''),
@@ -176,27 +175,42 @@ outbox(id BIGINT IDENTITY PK, event_type, event_version, payload JSONB, created_
 -- own, keeping status, assignee and version (CaseCarriedOver), or resolves with close_reason
 -- 'superseded' (CaseResolved) when none does.
 
+-- Migration 0007 (Phase 4): the investigation records below.
 agent_runs(id PK, case_id FK, thread_id TEXT NOT NULL UNIQUE, graph_version TEXT NOT NULL,
-           model TEXT NOT NULL, prompt_version TEXT NOT NULL, trace_id TEXT, status,
-           input_tokens INT, output_tokens INT, started_at, finished_at)
+           model TEXT NOT NULL, prompt_version TEXT NOT NULL, trace_id TEXT NOT NULL,
+           status CHECK IN ('running','completed','inconclusive','failed'),
+           input_tokens INT, output_tokens INT, started_at, finished_at,
+           CHECK ((status = 'running') = (finished_at IS NULL)), UNIQUE (id, case_id))
 
 calculations(id PK, case_id FK, formula_code TEXT NOT NULL, result_minor BIGINT NOT NULL, currency,
-             computed_at)
-calculation_inputs(calculation_id FK, ordinal INT, <one-of-five source record FK columns>,
+             computed_at, UNIQUE (id, case_id))
+calculation_inputs(calculation_id FK, ordinal INT, <one-of-six source record FK columns:
+                   order, payment, refund, fee, settlement, bank_transaction>,
                    PRIMARY KEY (calculation_id, ordinal))
 
-evidence(id PK, case_id FK, agent_run_id FK,
-         order_id NULL, payment_id NULL, refund_id NULL, fee_id NULL, bank_transaction_id NULL,
-         authorization_id NULL, document_chunk_id NULL, calculation_id NULL,
+evidence(id PK, case_id, agent_run_id, FK (agent_run_id, case_id) -> agent_runs,
+         order_id NULL, payment_id NULL, refund_id NULL, fee_id NULL, settlement_id NULL,
+         bank_transaction_id NULL, authorization_id NULL, document_chunk_id NULL,
+         calculation_id NULL, FK (calculation_id, case_id) -> calculations,
          CHECK (num_nonnulls(...) = 1),
-         snapshot JSONB NOT NULL, snapshot_sha256 CHAR(64) NOT NULL, captured_at)
+         snapshot JSONB NOT NULL, snapshot_sha256 CHAR(64) NOT NULL, captured_at,
+         UNIQUE (id, agent_run_id))
 
-findings(id PK, case_id FK, agent_run_id FK, hypothesis TEXT NOT NULL, conclusion TEXT NOT NULL,
-         confidence NUMERIC(3,2) CHECK (confidence BETWEEN 0 AND 1), recorded_at)
-finding_evidence(finding_id FK, evidence_id FK, PRIMARY KEY (finding_id, evidence_id))
+findings(id PK, case_id, agent_run_id, FK (agent_run_id, case_id) -> agent_runs,
+         hypothesis TEXT NOT NULL, conclusion TEXT NOT NULL,
+         confidence NUMERIC(3,2) NOT NULL CHECK (confidence BETWEEN 0 AND 1), recorded_at,
+         UNIQUE (id, agent_run_id))
+finding_evidence(finding_id, agent_run_id, evidence_id, PRIMARY KEY (finding_id, evidence_id),
+                 FK (finding_id, agent_run_id) -> findings, FK (evidence_id, agent_run_id) -> evidence)
+-- A deferred constraint trigger rejects, at commit, a finding with no finding_evidence row.
 ```
 
 Evidence uses one FK column per target type with `num_nonnulls(...) = 1`, never a `(kind, ref_id)` pair. The database keeps real referential integrity that way.
+
+- A run ends once: `FinishAgentRun` locks the run (`FOR UPDATE`) and updates it only while it is `running`. A finished run takes no more evidence or findings.
+- Starting a thread that already has a run returns that run (`INSERT ... ON CONFLICT (thread_id) DO NOTHING`).
+- A finding cites only evidence of its own run, enforced by `RecordFinding` and by the composite foreign keys of `finding_evidence` (register R20).
+- `settlement_id` is an evidence and calculation-input target too: settlements are source records of `recon.discrepancy_records`.
 
 ### `knowledge`
 
@@ -290,6 +304,7 @@ Views or materialized views only, for example `case_queue` (case + discrepancy +
 | R17 | `audit.events.sha256`, `prev_sha256` | `sha256` is computable from the entry; `prev_sha256` repeats the previous entry's `sha256` | Tamper evidence: a changed or reordered entry breaks the chain (ADR-0022) | Written once under an advisory lock that serializes appends; `UNIQUE` on both; `VerifyChain` recomputes the chain |
 | R18 | `documents.title`, `.content_sha256`; `document_chunks.section`, `.content` | Derivable from `documents.content` (the heading, the hash, the text at the chunk's offsets) | Search and attribution read a chunk without re-chunking its document; the hash detects an unchanged re-ingest | Written once from the `Document` aggregate, which rejects a title, hash or chunk that does not match its content; rows are never updated |
 | R19 | `document_chunks.embedding` | Recomputable from the chunk's `content` with `documents.embedding_model` | Vector search cannot embed every chunk per query | Written once, in the transaction that stores the version, with the model recorded on the document; vector search compares only chunks of the query's model; a model change re-embeds every chunk (ADR-0023) |
+| R20 | `evidence.case_id`, `findings.case_id`, `finding_evidence.agent_run_id` | Derivable via the agent run, or via the finding | Composite foreign keys make the database reject evidence of another case's calculation and a finding citing evidence of another run (S5) | Composite FKs `(agent_run_id, case_id)` to `agent_runs`, `(calculation_id, case_id)` to `calculations`, and `(finding_id, agent_run_id)`, `(evidence_id, agent_run_id)` from `finding_evidence` make drift impossible |
 
 ## Constraints worth testing
 
@@ -298,6 +313,8 @@ Integration tests run against a real PostgreSQL and assert that the database its
 - Two imports of the same file for one source.
 - A record in two match groups of the same run.
 - An evidence row pointing to zero or two targets.
+- A finding with no evidence, or citing evidence of another run.
+- An agent run that is not `running` without a finish time.
 - Overlapping fee schedule periods.
 - Two versions of a document with the same key and version number.
 - An action detail row whose type differs from its parent's type.

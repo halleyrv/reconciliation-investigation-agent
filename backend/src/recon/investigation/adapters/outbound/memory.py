@@ -9,7 +9,9 @@ from types import TracebackType
 from typing import Self
 
 from recon.investigation.application.ports import DiscrepancyView
+from recon.investigation.domain.agent_run import AgentRun, RunStatus
 from recon.investigation.domain.case import ReconciliationCase
+from recon.investigation.domain.evidence import Calculation, Evidence, Finding
 from recon.shared_kernel.events import DomainEvent
 
 
@@ -17,6 +19,10 @@ from recon.shared_kernel.events import DomainEvent
 class State:
     cases: dict[uuid.UUID, ReconciliationCase] = field(default_factory=dict)
     events: list[DomainEvent] = field(default_factory=list)
+    agent_runs: dict[uuid.UUID, AgentRun] = field(default_factory=dict)
+    evidence: dict[uuid.UUID, Evidence] = field(default_factory=dict)
+    calculations: dict[uuid.UUID, Calculation] = field(default_factory=dict)
+    findings: dict[uuid.UUID, Finding] = field(default_factory=dict)
 
 
 class _Cases:
@@ -73,6 +79,47 @@ class _Cases:
         return True
 
 
+class _AgentRuns:
+    def __init__(self, state: State) -> None:
+        self._state = state
+
+    def add(self, run: AgentRun) -> bool:
+        if self.by_thread(run.thread_id) is not None:
+            return False
+        self._state.agent_runs[run.id] = run
+        return True
+
+    def by_thread(self, thread_id: str) -> AgentRun | None:
+        return next((r for r in self._state.agent_runs.values() if r.thread_id == thread_id), None)
+
+    def get(self, run_id: uuid.UUID) -> AgentRun | None:
+        return self._state.agent_runs.get(run_id)
+
+    def finish(self, run: AgentRun) -> bool:
+        stored = self._state.agent_runs.get(run.id)
+        if stored is None or stored.status is not RunStatus.RUNNING:
+            return False
+        self._state.agent_runs[run.id] = run
+        return True
+
+
+class _Records:
+    def __init__(self, state: State) -> None:
+        self._state = state
+
+    def add_evidence(self, evidence: Evidence) -> None:
+        self._state.evidence[evidence.id] = evidence
+
+    def evidence_ids_of_run(self, run_id: uuid.UUID) -> frozenset[uuid.UUID]:
+        return frozenset(e.id for e in self._state.evidence.values() if e.agent_run_id == run_id)
+
+    def add_calculation(self, calculation: Calculation) -> None:
+        self._state.calculations[calculation.id] = calculation
+
+    def add_finding(self, finding: Finding) -> None:
+        self._state.findings[finding.id] = finding
+
+
 class _Discrepancies:
     def __init__(self, views: Iterable[DiscrepancyView]) -> None:
         self._views = {v.id: v for v in views}
@@ -88,6 +135,8 @@ class InMemoryInvestigationUnitOfWork:
     """``committed`` is what a later transaction sees; a block without ``commit`` leaves it."""
 
     cases: _Cases
+    agent_runs: _AgentRuns
+    records: _Records
 
     def __init__(
         self,
@@ -103,6 +152,8 @@ class InMemoryInvestigationUnitOfWork:
         self._working = copy.deepcopy(self.committed)
         self.cases = _Cases(self._working, self.opened_concurrently, self.updated_concurrently)
         self.opened_concurrently, self.updated_concurrently = None, False
+        self.agent_runs = _AgentRuns(self._working)
+        self.records = _Records(self._working)
         return self
 
     def __exit__(
