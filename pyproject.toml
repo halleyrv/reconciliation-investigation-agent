@@ -121,6 +121,9 @@ forbidden_modules = [
     "recon.reconciliation.domain",
     "recon.reconciliation.application",
     "recon.reconciliation.adapters",
+    "recon.knowledge.domain",
+    "recon.knowledge.application",
+    "recon.knowledge.adapters",
 ]
 
 [[tool.importlinter.contracts]]

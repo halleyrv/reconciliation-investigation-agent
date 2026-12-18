@@ -1,12 +1,12 @@
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
 from recon.investigation.domain.agent_run import AgentRun
 from recon.investigation.domain.case import CaseStatus, ReconciliationCase
-from recon.investigation.domain.evidence import Calculation, Evidence, Finding
+from recon.investigation.domain.evidence import Calculation, Evidence, Finding, Reference
 from recon.investigation.domain.hypothesis import Analysis, InvestigationPlan
 from recon.shared_kernel.actor import Actor
 from recon.shared_kernel.ports import UnitOfWork
@@ -156,6 +156,30 @@ class EvidenceItem:
     id: uuid.UUID
     kind: str  # the evidence target: order, payment, refund, document_chunk, calculation, ...
     content: str
+
+
+@dataclass(frozen=True, slots=True)
+class SourceRecord:
+    """A source record as stored, in plain JSON, so it can become an evidence snapshot."""
+
+    target: Reference
+    external_id: str
+    content: Mapping[str, object]
+
+
+class SourceRecordQueries(Protocol):
+    """Read-only searches over Ingestion's records. Each matches a reference against the
+    record's external ID and the references it holds; none matching is an empty list."""
+
+    def by_references(self, refs: Sequence[RecordRef]) -> list[SourceRecord]: ...
+
+    def transactions(self, refs: frozenset[str]) -> list[SourceRecord]:
+        """Orders, payments, fees, settlements and bank transactions."""
+        ...
+
+    def refunds(self, refs: frozenset[str]) -> list[SourceRecord]: ...
+
+    def authorizations(self, refs: frozenset[str]) -> list[SourceRecord]: ...
 
 
 class GeneratorOutputRejected(Exception):
